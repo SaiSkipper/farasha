@@ -6,6 +6,7 @@ import { FULL, Reader, Target, program, use } from "./gl.js";
 const W = 1280; // the same numbers as in camera.py
 const H = 720;
 const FPS = 30;
+const EARLY = 0.012; // a hidden window is drawn 30 times a second, never quite on time: don't skip a turn for that
 
 const PACK = `
 uniform sampler2D picture;
@@ -43,6 +44,7 @@ export class Feed extends EventTarget {
     this.pack = program(gl, FULL, PACK);
     this.due = 0;
     this.sent = 0;
+    this.pause = 0;
   }
 
   #become(state) {
@@ -64,13 +66,49 @@ export class Feed extends EventTarget {
 
   /** Call right after drawing. Sends the picture when it is time for one; `flip` undoes the mirror. */
   push(t, flip) {
-    if (!this.possible || this.sending) return;
+    if (!this.possible) return;
+    if (!this.socket) {
+      if (t > this.pause) this.#connect(t);
+      return;
+    }
     this.reader ??= new Reader(this.gl, W / 4, H * 1.5);
-    if (this.reader.poll()) this.#send();
-    if (this.reader.fence || t < this.due - 0.004) return;
+    // The next picture is fetched from the graphics card while the last one is still on its way.
+    this.waiting ||= this.reader.poll();
+    if (this.waiting && this.open) {
+      this.waiting = this.open = false;
+      this.socket.send(this.reader.data);
+    }
+    if (this.waiting || this.reader.fence || t < this.due - EARLY) return;
     // Keep to the rhythm, but don't hurry after a pause.
     this.due = this.due + 1 / FPS > t ? this.due + 1 / FPS : t + 1 / FPS;
     this.#copy(flip);
+  }
+
+  #connect(t) {
+    const address = new URL("pictures", location.href);
+    address.protocol = "ws:";
+    const socket = (this.socket = new WebSocket(address));
+    socket.binaryType = "arraybuffer";
+    this.pause = t + 1; // if it fails, try again after a second
+    this.open = this.waiting = false; // open: ready for a picture
+    socket.onopen = () => (this.open = true);
+    socket.onmessage = ({ data }) => {
+      if (this.socket !== socket) return;
+      if (new Uint8Array(data)[0]) {
+        this.sent++;
+        this.#become("on");
+        this.open = true;
+      } else {
+        this.#become("busy");
+        setTimeout(() => (this.open = true), 1000);
+      }
+    };
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      if (this.state === "on") this.#become("ready");
+      this.check();
+    };
   }
 
   #copy(flip) {
@@ -94,33 +132,10 @@ export class Feed extends EventTarget {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  async #send() {
-    this.sending = true;
-    let wait = 0;
-    try {
-      const { status } = await fetch("frame", { method: "POST", body: this.reader.data });
-      if (this.stopping) wait = 0;
-      else if (status === 204) {
-        this.sent++;
-        this.#become("on");
-      } else {
-        this.#become(status === 409 ? "busy" : "missing");
-        wait = 1000;
-      }
-    } catch {
-      wait = 1000; // the server is gone; the window closes soon, too
-    }
-    if (wait) await new Promise((ok) => setTimeout(ok, wait));
-    this.sending = false;
-  }
-
   /** The picture has ended: other programs show an empty camera again. */
-  async stop() {
-    if (this.stopping || !this.possible) return;
-    this.stopping = true;
-    while (this.sending) await new Promise((ok) => setTimeout(ok, 20));
-    await fetch("frame/end", { method: "POST" }).catch(() => {});
-    this.stopping = false;
+  stop() {
+    this.socket?.close();
+    this.socket = null;
     if (this.state === "on") this.#become("ready");
   }
 }

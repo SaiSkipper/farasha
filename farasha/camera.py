@@ -9,13 +9,16 @@ module writes them there. Nothing leaves the computer.
 from __future__ import annotations
 
 import mmap
+import os
 import struct
 import sys
 import threading
 import time
+from pathlib import Path
 
 NAME = "OBSVirtualCamVideo"
 WIDTH, HEIGHT, FPS = 1280, 720, 30
+INTERVAL = 10_000_000 // FPS  # in units of 100 nanoseconds
 FRAME = WIDTH * HEIGHT * 3 // 2  # NV12: brightness for every pixel, then colour for every 2x2 block
 
 HEADER = struct.Struct("<9I4xQ8I")  # write, read, state, 3 offsets, type, width, height, interval, reserved
@@ -52,6 +55,22 @@ def installed() -> str:
     return "missing"
 
 
+def prepare(folder: str | None = None) -> None:
+    """Tells the virtual camera its picture size for the times when nobody is sending.
+
+    OBS leaves this file behind the first time its camera is started. Without it, and without a
+    picture, the camera offers no sizes at all, and a program that opens it then gets an error.
+    """
+    folder = folder or os.environ.get("APPDATA")
+    if not folder:
+        return
+    try:
+        with open(Path(folder) / "obs-virtualcam.txt", "x", encoding="ascii") as file:
+            file.write(f"{WIDTH}x{HEIGHT}x{INTERVAL}")
+    except OSError:
+        pass  # it is there already: OBS's own choice stays
+
+
 def _taken(name: str) -> bool:
     """Whether another program (OBS, or a second copy of this app) is sending pictures already."""
     import ctypes
@@ -80,20 +99,19 @@ class Camera:
         if _taken(self.name):
             raise Busy
         memory = mmap.mmap(-1, SIZE, tagname=self.name)
-        HEADER.pack_into(memory, 0, 0, 0, STARTING, *OFFSETS, 0, WIDTH, HEIGHT, 10_000_000 // FPS, *[0] * 8)
+        HEADER.pack_into(memory, 0, 0, 0, STARTING, *OFFSETS, 0, WIDTH, HEIGHT, INTERVAL, *[0] * 8)
         self.count = 0
         return memory
 
-    def show(self, read_into) -> None:
-        """Shows one picture. `read_into(buffer)` fills the buffer with FRAME bytes, or raises."""
+    def show(self, picture: bytes) -> None:
+        """Shows one picture of FRAME bytes."""
         with self.lock:
             if self.memory is None:
                 self.memory = self._open()
             # Three places take turns: readers look at the last finished one while the next is filled.
             number = (self.count + 1) & 0xFFFFFFFF
             at = OFFSETS[number % 3]
-            with memoryview(self.memory) as whole, whole[at + SLOT_HEADER:at + SLOT_HEADER + FRAME] as place:
-                read_into(place)
+            self.memory[at + SLOT_HEADER:at + SLOT_HEADER + FRAME] = picture
             struct.pack_into("<Q", self.memory, at, time.monotonic_ns())
             struct.pack_into("<III", self.memory, 0, number, number, READY)
             self.count = number

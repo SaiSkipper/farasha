@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import camera
+from . import camera, websocket
 
 WEB = Path(__file__).resolve().parent / "web"
 # Always the same port: the browser remembers the camera permission per address.
@@ -84,6 +84,10 @@ class Server(ThreadingHTTPServer):
         self.camera = camera.Camera()
         super().__init__(("127.0.0.1", port), Handler)
 
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # a closed window is not an error
+            super().handle_error(request, client_address)
+
     @property
     def port(self) -> int:
         return self.server_address[1]
@@ -97,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
     server: Server
     server_version = "farasha"
     sys_version = ""
-    protocol_version = "HTTP/1.1"  # one connection for many pictures
+    protocol_version = "HTTP/1.1"
     timeout = 60
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
@@ -128,7 +132,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/hello":
             return self.reply(200, HELLO)
         if self.path == "/camera":
-            return self.reply(200, json.dumps({"state": camera.installed()}).encode(), "application/json")
+            state = camera.installed()
+            if state == "ready":
+                camera.prepare()
+            return self.reply(200, json.dumps({"state": state}).encode(), "application/json")
+        if self.path == "/pictures":
+            # Browsers let any web page open a WebSocket to any address: it has to be this app's page.
+            return self.take_pictures() if self.from_own_page() else self.reply(403, b"forbidden")
         file = find_file(self.path)
         if file is None:
             return self.reply(404, b"not found")
@@ -136,48 +146,47 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET  # noqa: N815
 
+    def from_own_page(self) -> bool:
+        return self.headers.get("Origin") in [f"http://{name}" for name in self.server.names]
+
     def do_POST(self) -> None:  # noqa: N802
-        # Only the app's own page may say that it is open or closing, or send pictures.
-        own = [f"http://{name}" for name in self.server.names]
-        length = self.headers.get("Content-Length", "0")
-        if length != "0":
-            self.close_connection = True  # unless all of it is read below
-        if self.headers.get("Host") not in self.server.names or self.headers.get("Origin") not in own:
+        # Only the app's own page may say that it is open or closing.
+        if self.headers.get("Content-Length", "0") != "0":
+            self.close_connection = True  # nothing here has a body, so none is read
+        if self.headers.get("Host") not in self.server.names or not self.from_own_page():
             return self.reply(403, b"forbidden")
         if self.path == "/ping":
             self.server.life.ping()
         elif self.path == "/bye":
             self.server.life.bye()
-        elif self.path == "/frame":
-            return self.take_frame(length)
-        elif self.path == "/frame/end":
-            self.server.camera.close()
         else:
             return self.reply(404, b"not found")
         self.reply(204)
 
-    def take_frame(self, length: str) -> None:
-        if length != str(camera.FRAME):
-            return self.reply(400, b"wrong size")
+    def take_pictures(self) -> None:
+        """Passes the pictures of the app's page on to the virtual camera, until the page stops."""
+        if self.headers.get("Upgrade", "").lower() != "websocket":
+            return self.reply(400, b"for the app's page only")
         if camera.installed() != "ready":
             return self.reply(404, b"no virtual camera")
-
-        def read_into(place: memoryview) -> None:
-            done = 0
-            while done < camera.FRAME:
-                n = self.rfile.readinto(place[done:])
-                if not n:
-                    raise ConnectionError("the window closed in the middle of a picture")
-                done += n
-
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", websocket.accept(self.headers.get("Sec-WebSocket-Key", "")))
+        self.end_headers()
+        self.close_connection = True
         try:
-            self.server.camera.show(read_into)
-        except camera.Busy:
-            return self.reply(409, b"busy")
-        except (ConnectionError, TimeoutError):
-            return
-        self.close_connection = False
-        self.reply(204)
+            for picture in websocket.messages(self.rfile, camera.FRAME):
+                try:
+                    self.server.camera.show(picture)
+                    shown = True
+                except camera.Busy:
+                    shown = False
+                self.wfile.write(websocket.reply(shown))  # the page sends the next one after this
+        except (ConnectionError, TimeoutError, ValueError):
+            pass
+        finally:
+            self.server.camera.close()
 
 
 def running(port: int) -> bool:

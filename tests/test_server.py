@@ -4,14 +4,26 @@ import http.client
 import json
 import mmap
 import os
+import socket
 import struct
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from farasha import camera, server
+
+
+def masked(data, kind=2, last=True):
+    """A WebSocket frame as a browser sends it."""
+    mask, n = b"\x11\x22\xf3\x04", len(data)
+    if n < 126:
+        length = bytes([128 | n])
+    else:
+        length = b"\xfe" + n.to_bytes(2, "big") if n < 65536 else b"\xff" + n.to_bytes(8, "big")
+    return bytes([128 * last | kind]) + length + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
 
 
 class Files(unittest.TestCase):
@@ -88,6 +100,9 @@ class Web(unittest.TestCase):
     def test_several_questions_on_one_connection(self):
         c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
         own = {"Origin": f"http://127.0.0.1:{self.server.port}"}
+        prepare = mock.patch.object(camera, "prepare")  # leave this computer's settings alone
+        prepare.start()
+        self.addCleanup(prepare.stop)
         asked = [("GET", "/hello", 200), ("POST", "/ping", 204), ("GET", "/camera", 200), ("GET", "/no", 404)]
         for method, path, status in asked:
             c.request(method, path, headers=own)
@@ -98,38 +113,67 @@ class Web(unittest.TestCase):
                 self.assertIn(json.loads(body)["state"], ("ready", "missing", "unsupported"))
         c.close()
 
-    def post(self, path, body, origin=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
-        try:
-            c.request("POST", path, body, {"Origin": origin or f"http://127.0.0.1:{self.server.port}"})
-            r = c.getresponse()
-            r.read()
-            return r
-        except ConnectionError:  # refused before all of it was sent
-            return None
-        finally:
-            c.close()
+    def connect(self, origin=None):
+        """Opens /pictures like a browser does; returns the status and the connection."""
+        s = socket.create_connection(("127.0.0.1", self.server.port), timeout=5)
+        self.addCleanup(s.close)
+        own = f"127.0.0.1:{self.server.port}"
+        s.sendall(f"GET /pictures HTTP/1.1\r\nHost: {own}\r\nOrigin: {origin or 'http://' + own}\r\n"
+                  "Upgrade: websocket\r\n"
+                  "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".encode())
+        stream = s.makefile("rb")
+        self.addCleanup(stream.close)
+        status, headers = int(stream.readline().split()[1]), http.client.parse_headers(stream)
+        if status == 101:
+            self.assertEqual(headers["Sec-WebSocket-Accept"], "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")  # from the RFC
+        return status, s, stream
 
-    def test_takes_pictures_only_from_its_own_page_and_only_whole_ones(self):
-        shown = []
-
-        def show(read_into):
-            place = bytearray(camera.FRAME)
-            read_into(memoryview(place))
-            shown.append(bytes(place))
-
-        picture = os.urandom(camera.FRAME)
-        ready = mock.patch.object(camera, "installed", lambda: "ready")
-        with ready, mock.patch.object(self.server.camera, "show", show):
-            for body, origin in ((picture, "https://evil.example"), (b"small", None), (picture + b"x", None)):
-                r = self.post("/frame", body, origin)
-                self.assertTrue(r is None or (r.status in (400, 403) and r.headers["Connection"] == "close"))
-            self.assertEqual(shown, [])
-            self.assertEqual(self.post("/frame", picture).status, 204)
-            self.assertEqual(shown, [picture])
+    def test_takes_pictures_only_from_its_own_page(self):
+        with mock.patch.object(camera, "installed", lambda: "ready"):
+            self.assertEqual(self.connect("https://evil.example")[0], 403)
+            self.assertEqual(self.connect("null")[0], 403)
+            own = f"http://127.0.0.1:{self.server.port}"
+            self.assertEqual(self.ask("GET", "/pictures", Origin=own)[0].status, 400)
         with mock.patch.object(camera, "installed", lambda: "missing"):
-            r = self.post("/frame", picture)
-            self.assertTrue(r is None or r.status == 404)
+            self.assertEqual(self.connect()[0], 404)
+
+    def test_passes_the_pictures_on(self):
+        shown, ended = [], threading.Event()
+        picture, busy = os.urandom(camera.FRAME), False
+
+        def show(data):
+            if busy:
+                raise camera.Busy
+            shown.append(data)
+
+        with (mock.patch.object(camera, "installed", lambda: "ready"),
+              mock.patch.object(self.server.camera, "show", show),
+              mock.patch.object(self.server.camera, "close", ended.set)):
+            status, s, stream = self.connect()
+            self.assertEqual(status, 101)
+            s.sendall(masked(picture))
+            self.assertEqual(stream.read(3), b"\x82\x01\x01")
+            s.sendall(masked(picture[:70000], 2, last=False) + masked(b"", 10) + masked(picture[70000:], 0))
+            self.assertEqual(stream.read(3), b"\x82\x01\x01")
+            busy = True
+            s.sendall(masked(picture))
+            self.assertEqual(stream.read(3), b"\x82\x01\x00")
+            self.assertEqual(shown, [picture, picture])
+            self.assertFalse(ended.is_set())
+            s.sendall(masked(b"\x03\xe8", 8))
+            self.assertTrue(ended.wait(5))  # the window went away: so does the picture
+            busy = False
+            for wrong in (masked(picture + b"x"), masked(picture[:-1]), b"\x82\x05hello"):
+                ended.clear()
+                _, s, stream = self.connect()
+                try:
+                    s.sendall(wrong)
+                    self.assertEqual(stream.read(3), b"")
+                except ConnectionError:
+                    pass  # hung up before all of it was sent
+                self.assertTrue(ended.wait(5))
+            self.assertEqual(len(shown), 2)
 
     def test_a_second_copy_finds_the_first(self):
         self.assertTrue(server.running(self.server.port))
@@ -145,27 +189,29 @@ class VirtualCamera(unittest.TestCase):
         self.assertEqual(camera.OFFSETS, [96, 96 + 1382432, 96 + 2 * 1382432])
         self.assertEqual(camera.SIZE, 96 + 3 * 1382432)
 
+    def test_leaves_the_size_for_when_nobody_is_sending(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "obs-virtualcam.txt"
+            camera.prepare(folder)
+            self.assertEqual(file.read_text(), "1280x720x333333")
+            file.write_text("1920x1080x166666")  # what OBS chose is not touched
+            camera.prepare(folder)
+            self.assertEqual(file.read_text(), "1920x1080x166666")
+            camera.prepare(str(Path(folder) / "missing"))
+
     @unittest.skipUnless(sys.platform == "win32", "named shared memory is a Windows thing")
     def test_another_program_sees_the_pictures(self):
         name = f"FarashaTest{os.getpid()}"
         cam = camera.Camera(name)
 
         def picture(value):
-            def read_into(place):
-                place[:] = bytes([value]) * camera.FRAME
-            return read_into
-
-        def broken(place):
-            place[:10] = b"\xff" * 10
-            raise ConnectionError
+            return bytes([value]) * camera.FRAME
 
         cam.show(picture(1))
         reader = mmap.mmap(-1, camera.SIZE, tagname=name, access=mmap.ACCESS_READ)
         try:
             for value in range(2, 9):
                 cam.show(picture(value))
-                with self.assertRaises(ConnectionError):
-                    cam.show(broken)  # half a picture is never the one that is read
                 write, read, state, *offsets, kind, width, height, interval = struct.unpack_from("<9I4xQ", reader)
                 self.assertEqual((write, read, state, kind), (value, value, 2, 0))
                 self.assertEqual((width, height, interval), (1280, 720, 333333))

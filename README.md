@@ -69,7 +69,7 @@ Everything runs in the page: plain JavaScript modules and WebGL 2, no framework 
 | `js/light.js` | Cameras change their exposure when someone steps in, and people throw soft shadows. This measures how the light differs across the picture, so that the hidden person doesn't show as a paler shape. |
 | `js/flight.js` | How the butterflies fly, land and come back. |
 | `js/flock.js`, `js/wings.js` | Draw them: all wings are drawn by code, bend as they beat, and throw shadows on the room. |
-| `js/feed.js`, `camera.py` | Turn the finished picture into the format cameras use, on the graphics card, and hand it to the virtual camera 30 times a second through shared memory. |
+| `js/feed.js`, `websocket.py`, `camera.py` | Turn the finished picture into the format cameras use, on the graphics card, and hand it to the virtual camera 30 times a second through shared memory. |
 | `js/clock.js` | Keeps everything running while the window is minimised. |
 | `js/sound.js` | Bells and wing noise, made on the spot. No sound files. |
 | `server.py` | Hands these files to the window, and takes the finished picture from it for the virtual camera. It stores nothing, listens on this computer only, answers only to its own address, and stops when the window closes. |
