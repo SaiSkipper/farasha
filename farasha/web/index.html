@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>فراشة</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="drawer">
+<main class="drawer" id="drawer">
+  <div class="cell" data-kind="azure"><span class="tag"></span></div>
+  <div class="cell" data-kind="orchid"><span class="tag"></span></div>
+  <div class="cell" data-kind="sulphur"><span class="tag"></span></div>
+  <div class="hello">
+    <h1 data-t="name"></h1>
+    <p class="tagline" data-t="tagline"></p>
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <div class="actions">
+      <button class="primary" id="open" data-t="open"></button>
+      <button class="quiet" id="demo" data-t="demo"></button>
+    </div>
+    <p class="private" data-t="private"></p>
+  </div>
+  <div class="cell" data-kind="ember"><span class="tag"></span></div>
+  <div class="cell" data-kind="jade"><span class="tag"></span></div>
+  <div class="cell" data-kind="chalk"><span class="tag"></span></div>
+  <button class="quiet language" data-language></button>
+</main>
+
+<canvas id="stage" width="1280" height="720" aria-hidden="true"></canvas>
+
+<section class="scan" id="scan" hidden>
+  <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/><circle id="ring" cx="50" cy="50" r="44" pathLength="1"/></svg>
+  <h2 id="scan-title"></h2>
+  <p id="scan-text"></p>
+  <button class="quiet" id="skip" data-t="skip"></button>
+</section>
+
+<p class="note" id="note" role="status" hidden></p>
+
+<nav class="bar" id="bar">
+  <button class="primary" id="vanish"></button>
+  <button id="record"><i aria-hidden="true"></i><span></span></button>
+  <button id="photo" data-t="photo"></button>
+  <button id="settings-open" data-t="settings" aria-expanded="false" aria-controls="settings"></button>
+</nav>
+
+<aside class="settings" id="settings" hidden aria-labelledby="settings-title">
+  <header><h2 id="settings-title" data-t="settings"></h2><button class="quiet" id="settings-close" data-t="close"></button></header>
+  <fieldset><legend data-t="moves"></legend><div class="choices" id="moves"></div></fieldset>
+  <fieldset><legend data-t="kinds"></legend><div class="species" id="species"></div></fieldset>
+  <fieldset><legend data-t="amount"></legend><div class="choices" id="amount"></div></fieldset>
+  <label class="line"><input type="checkbox" id="sound"><span data-t="sound"></span></label>
+  <label class="line"><input type="checkbox" id="mirror"><span data-t="mirror"></span></label>
+  <label class="line camera"><span data-t="camera"></span><select id="camera"></select></label>
+  <button id="rescan" data-t="rescan"></button>
+  <p class="small" data-t="rescanHint"></p>
+  <footer><button class="quiet" data-language></button><button class="quiet" id="home" data-t="home"></button></footer>
+</aside>
+
+<video id="video" playsinline muted hidden></video>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

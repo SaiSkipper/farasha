@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "farasha"
+version = "1.0.0"
+description = "Make a quick move twice with your hand in front of the camera: you vanish, and butterflies take your place."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+farasha = "farasha.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["farasha"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

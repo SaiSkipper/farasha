@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.wasm binary
+*.tflite binary
+*.binarypb binary
+*.data binary
+*.woff2 binary
+*.ico binary
+*.png binary
+farasha/web/vendor/** linguist-vendored -text

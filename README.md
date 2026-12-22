@@ -1,0 +1,82 @@
+# فراشة · Farasha
+
+Make a quick move twice with your hand in front of the camera. You vanish, and butterflies fly out of the place where you stood. Make it again and they fly back and put you together.
+
+![A person taps two fingers twice, breaks into butterflies, and the room behind is empty](docs/farasha.webp)
+
+The person in this picture is the built-in drawn demo. With your own camera it is you.
+
+- **Runs on your computer only.** The camera picture never leaves the window, and the app works without internet.
+- **Three moves**, all on by default: touch your finger with your thumb twice (a finger snap counts), close and open your hand twice, or clap twice.
+- **Each butterfly starts as a piece of you**, cut from the picture, and turns into one of six species on the way out.
+- **Hold a hand still while hidden** and a butterfly lands on your invisible finger.
+- **Record** an MP4 with sound, or take a photo. Both go to your Downloads folder.
+- Arabic and English.
+
+![The opening screen: six butterflies pinned in a collector's drawer](docs/drawer.png)
+
+## Start it
+
+You need Windows, macOS or Linux with Python 3.10 or newer, Edge or Chrome, and a camera.
+
+```
+git clone https://github.com/SaiSkipper/farasha
+cd farasha
+python -m farasha
+```
+
+There is nothing else to install. On Windows, this adds it to the Start Menu:
+
+```
+pip install .
+python -m farasha --install-shortcut
+```
+
+The first time, the browser asks whether the app may use the camera.
+
+Then:
+
+1. **Put the camera somewhere it won't move** and step out of the picture until you hear the bells. The app has to see the empty room once to know what is behind you.
+2. **Step back in** and make the move twice, with your hand in view.
+
+| Key | |
+|---|---|
+| Space | vanish or return without the move |
+| R | start or stop recording |
+| P | photo |
+| Esc | close the settings |
+
+No camera at hand? Choose "Watch without a camera" on the first screen.
+
+## How it works
+
+Everything runs in the page: plain JavaScript modules and WebGL 2, no framework and no build step. Two [MediaPipe](https://github.com/google-ai-edge/mediapipe) models, included here, find the person and the hands in every camera picture.
+
+| File | Job |
+|---|---|
+| `js/gesture.js` | Decides from the hand points whether the move was made. Distances are measured in palm lengths, so it works near and far. |
+| `js/room.js` | Learns the empty room and shows it where the person is. Parts it never saw are filled in from what surrounds them. |
+| `js/light.js` | Cameras change their exposure when someone steps in, and people throw soft shadows. This measures how the light differs across the picture, so that the hidden person doesn't show as a paler shape. |
+| `js/flight.js` | How the butterflies fly, land and come back. |
+| `js/flock.js`, `js/wings.js` | Draw them: all wings are drawn by code, bend as they beat, and throw shadows on the room. |
+| `js/sound.js` | Bells and wing noise, made on the spot. No sound files. |
+| `server.py` | Hands these files to the window. It listens on this computer only, answers only to its own address, and stops when the window closes. |
+
+## What it can't do
+
+- **The camera has to stay still.** If it moves, the app notices and asks you to step out for two seconds.
+- If you skip the empty-room step, the part of the room behind you is a guess and looks blurred.
+- Large things you carry may stay visible: the model looks for people.
+- It hides everyone in the picture, not one person of several.
+- It needs a graphics card or a fairly recent laptop to be smooth. On slow machines it lowers its resolution by itself.
+
+## Tests
+
+```
+node --test tests/*.test.js            # moves, light and flight
+python -m unittest discover -s tests   # the server
+```
+
+## Licence
+
+[MIT](LICENSE). The hand and person models and the font have their own licences: see [THIRD-PARTY.md](THIRD-PARTY.md).
