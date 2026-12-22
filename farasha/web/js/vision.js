@@ -32,7 +32,17 @@ export class Vision {
   }
 
   /** Finds the person (reported through onPerson, with the matching picture) and then the hands. */
-  async look(video) {
+  look(video) {
+    this.busy = this.#look(video);
+    return this.busy;
+  }
+
+  /** Waits for a picture that is still being worked on. */
+  async idle() {
+    await this.busy?.catch(() => {});
+  }
+
+  async #look(video) {
     this.found = [];
     await this.person.send({ image: video });
     await this.handModel.send({ image: video });

@@ -44,7 +44,7 @@ export class Show extends EventTarget {
 
   fit(aspect, height = this.maxHeight) {
     const h = height;
-    const w = Math.round(h * aspect);
+    const w = 2 * Math.round((h * aspect) / 2); // video files need an even width
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -140,10 +140,13 @@ export class Show extends EventTarget {
     return { x: m.x / cells.length, y: m.y / cells.length };
   }
 
-  /** Forget the room and everyone in it. */
+  /** Forget the room and everyone in it. Butterflies still on screen fly off. */
   reset() {
     this.room.forget();
-    this.flight.clear();
+    this.flight.scatter();
+    this.live = false;
+    this.center = null;
+    this.perches = [];
     this.phase = "here";
     this.clock = 0;
   }

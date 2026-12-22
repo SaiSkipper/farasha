@@ -8,7 +8,7 @@
 //   whole   the plate with its unknown parts guessed from what surrounds them
 
 import { FULL, Pair, Reader, Target, program, texture, use } from "./gl.js";
-import { measureLight } from "./light.js";
+import { isStill, measureLight } from "./light.js";
 
 export const GRID = { w: 64, h: 36 };
 
@@ -335,17 +335,7 @@ export class Room {
   }
 
   #watchStill(frame) {
-    const { before } = this;
-    let covered = 0;
-    let moved = 0;
-    for (let i = 0; before && i < frame.length; i += 4) {
-      const a = frame[i + 3] > 110;
-      if (!a && before[i + 3] <= 110) continue;
-      covered++;
-      const off = Math.max(Math.abs(frame[i] - before[i]), Math.abs(frame[i + 1] - before[i + 1]), Math.abs(frame[i + 2] - before[i + 2]));
-      if (off > 5) moved++;
-    }
-    if (covered && moved <= covered * 0.04) return;
+    if (this.before && isStill(frame, this.before)) return;
     this.before = frame.slice();
     this.stillSince = performance.now();
   }

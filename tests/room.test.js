@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Flight } from "../farasha/web/js/flight.js";
-import { measureLight, spread } from "../farasha/web/js/light.js";
+import { isStill, measureLight, spread } from "../farasha/web/js/light.js";
 
 const W = 64;
 const H = 36;
@@ -62,6 +62,18 @@ test("spread leaves known cells alone and invents no new colours", () => {
   spread(values, weights, W, H);
   assert.ok(Math.abs(values[15] - 0.5) < 1e-6);
   for (const v of values) assert.ok(v >= 0.499 && v <= 0.901, String(v));
+});
+
+test("a poster is still, a person is not, also in a grainy picture", () => {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  const grain = (s, amount) => s.frame.map((v, i) => (i % 4 === 3 ? v : Math.max(0, Math.min(255, v + rnd() * amount))));
+  // The head has a face: moving by a fraction of a cell changes the cells at its edges.
+  const at = (dx) => scene({ person: (x, y) => Math.hypot(x - 32 - dx, y - 14) < 7 });
+  for (const amount of [0, 4, 14]) {
+    assert.ok(isStill(grain(at(0), amount), grain(at(0), amount)), `poster at ${amount}`);
+    assert.ok(!isStill(grain(at(0.6), amount), grain(at(0), amount)), `person at ${amount}`);
+  }
 });
 
 // ---------- the butterflies ----------

@@ -105,7 +105,7 @@ function note(text, seconds = 7) {
 function guide() {
   if (show.phase === "gone" || show.phase === "leaving") return note(words.howGone, 8);
   const ways = settings.moves.map((m) => words.howHere[m]);
-  note(ways.join(words.or) + (settings.language === "en" ? "." : "."), 12);
+  note(`${ways.join(words.or)}.`, 12);
 }
 
 function updateButtons() {
@@ -161,7 +161,9 @@ function watchRoom() {
     const dt = Math.min(0.2, t - scan.last);
     scan.last = t;
     const before = scan.empty > 0.15;
-    scan.empty = room.person < 0.004 || room.still > 5 ? scan.empty + dt : 0;
+    if (room.person < 0.004 || room.still > (room.person < 0.02 ? 1 : 5)) scan.empty += dt;
+    // A grainy camera makes the model see a person in a flower pot now and then: only wait a little.
+    else scan.empty = room.person < 0.02 ? Math.max(0, scan.empty - dt) : 0;
     const need = 1.8;
     $("ring").style.strokeDasharray = `${Math.min(1, scan.empty / need)} 2`;
     if (before !== scan.empty > 0.15) sayScan();
@@ -183,11 +185,14 @@ function watchRoom() {
       note(words.moved, 7);
     }
   } else watchRoom.odd = 0;
-  if (!room.settled && room.person < 0.004 && room.known > 0.98) {
+  if (!room.settled && (room.person < 0.004 || (room.person < 0.02 && room.still > 1))) {
     watchRoom.empty ??= t;
-    if (t - watchRoom.empty > 1.5) room.settle();
+    if (t - watchRoom.empty > 1.8 && room.known > 0.98) room.settle();
   } else watchRoom.empty = null;
 }
+
+/** Nobody has been in the picture for a moment, and the room is still to be learned. */
+const roomIsEmpty = () => (scan ? scan.empty > 0.15 : watchRoom.empty != null && now() - watchRoom.empty > 0.4);
 
 function endScan() {
   scan = null;
@@ -201,8 +206,9 @@ function enter(next) {
   source = next;
   problem = null;
   $("problem").hidden = true;
-  show.flight.scatter();
-  show.phase = "here";
+  show.reset();
+  move.reset();
+  stayAwake();
   document.body.dataset.screen = "live";
   document.body.dataset.source = next.kind;
   updateButtons();
@@ -217,13 +223,21 @@ async function openCamera() {
   let stream;
   try {
     if (await modelsReady) return fail("models");
+    if (source?.kind === "camera") {
+      // Changing cameras: let go of the old one first. Both use the same video element and models.
+      if (recorder.active) await toggleRecord();
+      source.stop();
+      await vision.idle();
+    }
     if (!navigator.mediaDevices) throw new DOMException("", "NotFoundError");
     const want = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
     if (settings.camera) want.deviceId = { ideal: settings.camera };
     stream = await navigator.mediaDevices.getUserMedia({ video: want, audio: false });
     const video = $("video");
     video.srcObject = stream;
-    await video.play();
+    // A camera with a closed cover, or one that another program holds, may open and never send anything.
+    const tooLong = new Promise((_, no) => setTimeout(() => no(new DOMException("", "silent")), 9000));
+    await Promise.race([video.play(), tooLong]);
   } catch (e) {
     console.error(e);
     stream?.getTracks().forEach((t) => t.stop());
@@ -239,7 +253,7 @@ async function openCamera() {
   const stop = () => {
     alive = false;
     stream.getTracks().forEach((t) => t.stop());
-    video.srcObject = null;
+    if (video.srcObject === stream) video.srcObject = null; // it may already show the next camera
   };
   track.onended = () => {
     if (!alive) return;
@@ -247,20 +261,23 @@ async function openCamera() {
     fail("other");
   };
   enter({ kind: "camera", stop });
-  show.reset();
-  move.reset();
   startScan();
+  setTimeout(() => {
+    if (!alive || show.live) return;
+    goHome();
+    fail("silent");
+  }, 9000);
   listCameras(track.getSettings().deviceId);
 
   vision.onPerson = (r) => {
     if (!alive) return;
-    show.take(r.image, r.segmentationMask, video.videoWidth, video.videoHeight, { mirror: settings.mirror, scanning: scan?.empty > 0.15 });
+    show.take(r.image, r.segmentationMask, video.videoWidth, video.videoHeight, { mirror: settings.mirror, scanning: roomIsEmpty() });
     watchRoom();
   };
   let last = -1;
   while (alive) {
     await new Promise((ok) => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(ok) : requestAnimationFrame(ok)));
-    if (!alive || video.currentTime === last || !video.videoWidth) continue;
+    if (!alive || video.currentTime === last || video.videoWidth < 16) continue;
     last = video.currentTime;
     try {
       const t = now();
@@ -276,23 +293,30 @@ async function openCamera() {
   }
 }
 
+/** Keeps the screen on while the show runs: nobody touches the mouse. */
+let awake = null;
+async function stayAwake() {
+  if (awake && !awake.released) return;
+  awake = await navigator.wakeLock?.request("screen").catch(() => null);
+  if (!source) awake?.release();
+}
+document.addEventListener("visibilitychange", () => source && !document.hidden && stayAwake());
+
 function openDemo() {
   if (!show) return fail("no-webgl");
   sound.start();
   const demo = new Demo();
   enter({ kind: "demo", stop: () => {}, demo });
-  show.reset();
-  move.reset();
 }
 
 function goHome() {
   source?.stop();
   source = null;
+  awake?.release();
   if (scan) endScan();
   if (recorder?.active) toggleRecord();
   toggleSettings(false);
   document.body.dataset.screen = "drawer";
-  show.live = false;
   show.reset();
   pinSpecimens();
 }
@@ -317,7 +341,7 @@ function frame(t) {
     }
   }
   show.render(dt);
-  if (source && !document.hidden) show.watchSpeed(dt);
+  if (source && !document.hidden && !recorder.active) show.watchSpeed(dt); // a clip can't change size half-way
   if (wantPhoto) {
     // Right after drawing, while the picture is still there to copy.
     wantPhoto = false;
@@ -448,6 +472,9 @@ $("skip").addEventListener("click", () => {
 $("vanish").addEventListener("click", () => act(null));
 $("record").addEventListener("click", toggleRecord);
 $("photo").addEventListener("click", () => (wantPhoto = true));
+// After a click the focus stays on the button; the space bar would press it again, and the bar
+// would never fade. Keyboard users keep their focus (their clicks have no detail).
+$("bar").addEventListener("click", (e) => e.detail && document.activeElement?.blur());
 $("settings-open").addEventListener("click", () => toggleSettings());
 $("settings-close").addEventListener("click", () => toggleSettings(false));
 $("rescan").addEventListener("click", rescan);
@@ -492,15 +519,19 @@ if (show) {
     if (e.detail === "gone") guide();
     else $("note").hidden = true;
   });
+  // The graphics card was reset (a driver update, waking from sleep): start afresh.
+  $("stage").addEventListener("webglcontextlost", (e) => e.preventDefault());
+  $("stage").addEventListener("webglcontextrestored", () => location.reload());
   requestAnimationFrame(frame);
 } else fail("no-webgl");
+addEventListener("beforeunload", (e) => recorder?.active && e.preventDefault()); // don't lose a clip
 if (new URLSearchParams(location.search).has("demo")) openDemo();
 wake();
 
 // Tell the app that started this window when it closes. A plain web server ignores these.
 const ping = () => fetch("ping", { method: "POST" }).catch(() => {});
 ping();
-setInterval(ping, 5000);
+setInterval(ping, 3000);
 addEventListener("pagehide", () => navigator.sendBeacon("bye"));
 
 globalThis.farasha = { show, stats, move, settings, recorder, act, get source() { return source; }, get scan() { return scan; } };

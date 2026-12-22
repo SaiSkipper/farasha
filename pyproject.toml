@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "farasha"
-version = "1.0.0"
+version = "1.0.1"
 description = "Make a quick move twice with your hand in front of the camera: you vanish, and butterflies take your place."
 readme = "README.md"
 license = "MIT"

@@ -34,7 +34,7 @@ TYPES = {
 HELLO = b"farasha"
 IDLE_LIMIT = 150.0  # seconds without a sign of life (browsers slow down hidden windows)
 START_LIMIT = 120.0  # the first start of a browser can be slow
-BYE_GRACE = 4.0  # a reload says goodbye and then comes back
+BYE_GRACE = 7.0  # after a reload, or with a second window open, a ping follows within seconds
 
 
 class Life:

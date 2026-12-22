@@ -2,6 +2,7 @@
 // Cameras change their exposure when someone steps in, and people throw soft shadows, so one number
 // for the whole picture is not enough: the hidden person would show as a paler or darker shape.
 // Where the person stands there is nothing to compare, and the light is guessed from around them.
+// Pure numbers, no graphics, so the tests can drive it.
 
 const LIMIT = 1.45; // a cell further than this from the general light is a moved object, not light
 
@@ -94,4 +95,24 @@ export function measureLight(frame, plate, w, h, out, speed = 0.4) {
     out[i * 4 + 3] = 1;
   }
   return { general, changed: odd / usable.length };
+}
+
+/**
+ * Whether what the model takes for a person looks exactly as it did `before`: people always move a
+ * little, posters and flower pots don't. A grainy camera changes everywhere all the time, so the
+ * measure is how much the rest of the picture changes.
+ */
+export function isStill(frame, before) {
+  const covered = [];
+  const rest = [];
+  for (let i = 0; i < frame.length; i += 4) {
+    let off = 0;
+    for (let c = 0; c < 3; c++) off = Math.max(off, Math.abs(frame[i + c] - before[i + c]));
+    (frame[i + 3] > 110 || before[i + 3] > 110 ? covered : rest).push(off);
+  }
+  if (!covered.length || rest.length < 200) return false;
+  rest.sort((a, b) => a - b);
+  // Not more than a grainy camera's worth: when the whole picture moves, nothing can be said.
+  const usual = Math.min(16, Math.max(5, rest[Math.floor(rest.length * 0.97)] * 1.3));
+  return covered.filter((off) => off > usual).length <= covered.length * 0.06;
 }

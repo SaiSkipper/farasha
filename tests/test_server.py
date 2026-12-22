@@ -101,8 +101,15 @@ class Closing(unittest.TestCase):
     def test_stops_soon_after_the_window_closes(self):
         self.life.ping()
         self.life.bye()
-        self.assertFalse(self.after(3))
+        self.assertFalse(self.after(6))
         self.assertTrue(self.after(2))
+
+    def test_closing_one_of_two_windows_does_not_stop_it(self):
+        self.life.ping()
+        self.life.bye()
+        self.now += 3.5  # the other window's next ping
+        self.life.ping()
+        self.assertFalse(self.after(10))
 
     def test_a_reload_does_not_stop_it(self):
         self.life.ping()
