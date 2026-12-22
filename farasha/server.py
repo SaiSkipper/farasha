@@ -1,13 +1,15 @@
 """Serves the app's own files to this computer and opens them in a window.
 
-The server listens on 127.0.0.1 only, sends only files from the web folder and
-takes no input. It answers only to its own address in the Host header, so other
-web pages cannot read from it through DNS rebinding. Camera pictures never reach
-it: everything happens inside the window. It stops when the window is closed.
+The server listens on 127.0.0.1 only and sends only files from the web folder.
+It answers only to its own address in the Host header, so other web pages cannot
+read from it through DNS rebinding. The one thing it takes is the finished picture
+from its own page, which goes to the virtual camera on this computer (camera.py)
+and nowhere else; it is never stored. It stops when the window is closed.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +23,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+from . import camera
 
 WEB = Path(__file__).resolve().parent / "web"
 # Always the same port: the browser remembers the camera permission per address.
@@ -77,6 +81,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, port: int = PORT) -> None:
         self.life = Life()
+        self.camera = camera.Camera()
         super().__init__(("127.0.0.1", port), Handler)
 
     @property
@@ -92,6 +97,8 @@ class Handler(BaseHTTPRequestHandler):
     server: Server
     server_version = "farasha"
     sys_version = ""
+    protocol_version = "HTTP/1.1"  # one connection for many pictures
+    timeout = 60
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         pass
@@ -99,7 +106,10 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, code: int, body: bytes = b"", kind: str = "text/plain") -> None:
         self.send_response(code)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
+        if code != 204:
+            self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -117,6 +127,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"forbidden")
         if self.path == "/hello":
             return self.reply(200, HELLO)
+        if self.path == "/camera":
+            return self.reply(200, json.dumps({"state": camera.installed()}).encode(), "application/json")
         file = find_file(self.path)
         if file is None:
             return self.reply(404, b"not found")
@@ -125,16 +137,46 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET  # noqa: N815
 
     def do_POST(self) -> None:  # noqa: N802
-        # Only the app's own page may say that it is open or closing.
+        # Only the app's own page may say that it is open or closing, or send pictures.
         own = [f"http://{name}" for name in self.server.names]
+        length = self.headers.get("Content-Length", "0")
+        if length != "0":
+            self.close_connection = True  # unless all of it is read below
         if self.headers.get("Host") not in self.server.names or self.headers.get("Origin") not in own:
             return self.reply(403, b"forbidden")
         if self.path == "/ping":
             self.server.life.ping()
         elif self.path == "/bye":
             self.server.life.bye()
+        elif self.path == "/frame":
+            return self.take_frame(length)
+        elif self.path == "/frame/end":
+            self.server.camera.close()
         else:
             return self.reply(404, b"not found")
+        self.reply(204)
+
+    def take_frame(self, length: str) -> None:
+        if length != str(camera.FRAME):
+            return self.reply(400, b"wrong size")
+        if camera.installed() != "ready":
+            return self.reply(404, b"no virtual camera")
+
+        def read_into(place: memoryview) -> None:
+            done = 0
+            while done < camera.FRAME:
+                n = self.rfile.readinto(place[done:])
+                if not n:
+                    raise ConnectionError("the window closed in the middle of a picture")
+                done += n
+
+        try:
+            self.server.camera.show(read_into)
+        except camera.Busy:
+            return self.reply(409, b"busy")
+        except (ConnectionError, TimeoutError):
+            return
+        self.close_connection = False
         self.reply(204)
 
 
@@ -168,7 +210,11 @@ def find_browser() -> str | None:
 
 def window_command(browser: str, url: str, profile: Path) -> list[str]:
     return [browser, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1360,860",
-            "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,msEdgeTranslate"]
+            "--no-first-run", "--no-default-browser-check",
+            # The window is usually behind the program that shows its picture: it has to keep up there.
+            "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
+            "--disable-features=Translate,msEdgeTranslate,CalculateNativeWinOcclusion"]
 
 
 def open_window(url: str) -> None:
@@ -208,5 +254,6 @@ def main(port: int = PORT, window: bool = True) -> int:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    server.camera.close()
     server.server_close()
     return 0

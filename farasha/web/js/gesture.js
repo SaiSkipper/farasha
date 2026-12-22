@@ -1,11 +1,12 @@
-// Reads hand landmarks and answers one question: did someone just make the move, twice?
+// Reads hand landmarks and answers one question: did someone just make the move?
 // Pure logic, no camera and no page, so the tests can drive it with made-up hands.
 
-// A "beat" is one quick close-and-open of the hand. Three kinds count:
+// The peace sign is a pose: shown and held for a moment, it is the move.
+// The other kinds are made of beats, and two beats are the move. A beat is one quick close-and-open:
 //   tap   the thumb touches the first or middle finger (a pinch, or a finger snap)
 //   fist  the open hand closes
 //   clap  two hands meet
-export const KINDS = ["tap", "fist", "clap"];
+export const KINDS = ["peace", "tap", "fist", "clap"];
 
 // In palm lengths. Quick moves blur, and the model then sees them as a little less closed than they
 // were, so CLOSE is generous; DROP asks for a real change from how open this hand was just before.
@@ -19,6 +20,9 @@ export const TIMING = {
   maxHold: 0.6, // a hand that stays closed is holding something, not making the move
   rest: 1.3, // after the move, ignore hands for this long
   lost: 0.35, // forget a hand that has been out of sight for this long
+  hold: 0.3, // a peace sign has to last this long: hands pass through all kinds of shapes
+  blink: 0.15, // it may be missed for this long (a blurred picture) and still be the same one
+  release: 0.5, // and has to be gone for this long before the next one counts
 };
 
 const dist = (a, b, aspect) => Math.hypot((a.x - b.x) * aspect, a.y - b.y, ((a.z ?? 0) - (b.z ?? 0)) * aspect);
@@ -41,6 +45,20 @@ export function openness(hand, aspect) {
   const palm = palmCenter(hand);
   const fist = [8, 12, 16, 20].reduce((sum, i) => sum + dist({ ...hand[i], z: 0 }, palm, aspect), 0) / 4 / size;
   return { tap, fist };
+}
+
+/** Whether this is a peace sign: two fingers stretched and spread, the other two folded. */
+export function isPeace(hand, aspect) {
+  const flat = (a, b) => dist({ ...a, z: 0 }, { ...b, z: 0 }, aspect);
+  const size = palmSize(hand, aspect);
+  // How far a fingertip reaches past its middle joint, seen from the wrist.
+  const reach = (tip) => (flat(hand[tip], hand[0]) - flat(hand[tip - 2], hand[0])) / size;
+  if (reach(8) < 0.22 || reach(12) < 0.22 || reach(16) > 0.02 || reach(20) > 0.05) return false;
+  const [first, middle] = [flat(hand[8], hand[5]), flat(hand[12], hand[9])];
+  if (first < 0.5 * size || middle < 0.5 * size) return false;
+  const angle = (tip, root) => Math.atan2(hand[tip].y - hand[root].y, (hand[tip].x - hand[root].x) * aspect);
+  const between = Math.abs(angle(8, 5) - angle(12, 9));
+  return Math.min(between, 2 * Math.PI - between) > 0.17;
 }
 
 class Beat {
@@ -71,7 +89,7 @@ class Beat {
   }
 }
 
-export class DoubleMove {
+export class Move {
   /** `kinds`: which moves count. */
   constructor(kinds = KINDS) {
     this.kinds = new Set(kinds);
@@ -82,6 +100,7 @@ export class DoubleMove {
     this.tracks = []; // one per visible hand
     this.clap = new Beat("clap");
     this.clapSeen = { first: null, at: { x: 0.5, y: 0.5 }, near: Infinity, t: -Infinity };
+    this.peace = { since: null, last: -Infinity, used: false };
     this.quietUntil = -Infinity;
   }
 
@@ -90,18 +109,20 @@ export class DoubleMove {
     this.tracks = [];
     this.clap.reset();
     this.clapSeen.first = null;
+    this.peace.since = null;
   }
 
   /**
    * @param hands  array of 21-point hands, coordinates 0..1 in the frame
    * @param t      seconds
    * @param aspect frame width / height
-   * @returns null, or {count: 1 | 2, kind, at: {x, y}}; count 2 is the finished move
+   * @returns null, or {done, kind, at: {x, y}}; without `done` it was the first of two beats
    */
   update(hands, t, aspect = 16 / 9) {
     this.#follow(hands, t, aspect);
+    const peace = this.kinds.has("peace") ? this.#watchPeace(hands, t, aspect) : null;
     if (t < this.quietUntil) return null;
-    let event = null;
+    let event = peace;
     for (const track of this.tracks) {
       if (track.seen !== t) continue;
       const open = openness(track.hand, aspect);
@@ -117,7 +138,7 @@ export class DoubleMove {
       }
     }
     if (this.kinds.has("clap")) event = this.#watchClap(hands, t, aspect) ?? event;
-    if (event?.count === 2) {
+    if (event?.done) {
       this.quietUntil = t + TIMING.rest;
       this.tracks = [];
       this.clap.reset();
@@ -127,12 +148,28 @@ export class DoubleMove {
   }
 
   #count(holder, kind, t, at, already) {
-    if (already?.count === 2) return already;
+    if (already?.done) return already;
     const gap = holder.first === null ? Infinity : t - holder.first;
     if (gap < TIMING.minGap) return already;
-    if (gap <= TIMING.maxGap) return { count: 2, kind, at };
+    if (gap <= TIMING.maxGap) return { done: true, kind, at };
     holder.first = t;
-    return { count: 1, kind, at };
+    return { done: false, kind, at };
+  }
+
+  /** One long peace sign is one move: the hand has to leave it before the next counts. */
+  #watchPeace(hands, t, aspect) {
+    const { peace } = this;
+    const hand = hands.find((h) => isPeace(h, aspect));
+    if (!hand) {
+      if (t - peace.last > TIMING.blink) peace.since = null;
+      if (t - peace.last > TIMING.release) peace.used = false;
+      return null;
+    }
+    peace.since ??= t;
+    peace.last = t;
+    if (peace.used || t < this.quietUntil || t - peace.since < TIMING.hold) return null;
+    peace.used = true;
+    return { done: true, kind: "peace", at: { x: (hand[8].x + hand[12].x) / 2, y: (hand[8].y + hand[12].y) / 2 } };
   }
 
   /** Matches the hands of this frame to the hands of the last one, nearest first. */

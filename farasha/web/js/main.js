@@ -1,7 +1,8 @@
 // The page: screens, buttons, settings, and the loop that feeds the show.
 
 import { Demo } from "./demo.js";
-import { DoubleMove, KINDS } from "./gesture.js";
+import { Feed } from "./feed.js";
+import { KINDS, Move } from "./gesture.js";
 import { Recorder, save } from "./recorder.js";
 import { Show } from "./show.js";
 import { Sound } from "./sound.js";
@@ -13,20 +14,22 @@ const $ = (id) => document.getElementById(id);
 const AMOUNTS = { few: 180, some: 340, many: 560 };
 
 // ---------- settings that last ----------
-const defaults = { language: "ar", moves: KINDS, species: NAMES, amount: "some", sound: true, mirror: true, camera: "" };
+const VERSION = 2; // 2: the peace sign became the move
+const defaults = { language: "ar", moves: ["peace"], output: true, species: NAMES, amount: "some", sound: true, mirror: true, camera: "" };
 const settings = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem("farasha") ?? "{}");
-    const s = { ...defaults, ...saved };
+    if (saved.version !== VERSION) delete saved.moves;
+    const s = { ...defaults, ...saved, version: VERSION };
     s.moves = KINDS.filter((k) => s.moves.includes(k));
     s.species = NAMES.filter((k) => s.species.includes(k));
-    if (!s.moves.length) s.moves = KINDS;
+    if (!s.moves.length) s.moves = defaults.moves;
     if (!s.species.length) s.species = NAMES;
     if (!AMOUNTS[s.amount]) s.amount = defaults.amount;
     if (!TEXT[s.language]) s.language = defaults.language;
     return s;
   } catch {
-    return { ...defaults };
+    return { ...defaults, version: VERSION };
   }
 })();
 const keep = () => {
@@ -46,7 +49,8 @@ try {
   console.error(e);
 }
 const sound = new Sound();
-const move = new DoubleMove(settings.moves);
+const move = new Move(settings.moves);
+const feed = show && new Feed(show.gl);
 const recorder = show && new Recorder($("stage"), sound);
 const vision = new Vision();
 const modelsReady = vision.load().then(() => null, (e) => (console.error(e), e));
@@ -82,6 +86,7 @@ function speak() {
   for (const el of document.querySelectorAll("[data-word]")) el.textContent = words[el.dataset.word] ?? words.species[el.dataset.word];
   if (problem) $("problem").textContent = words.errors[problem];
   updateButtons();
+  sayOutput();
   if (scan) sayScan();
   else if (source) guide();
   pinSpecimens();
@@ -104,8 +109,8 @@ function note(text, seconds = 7) {
 
 function guide() {
   if (show.phase === "gone" || show.phase === "leaving") return note(words.howGone, 8);
-  const ways = settings.moves.map((m) => words.howHere[m]);
-  note(`${ways.join(words.or)}.`, 12);
+  const ways = settings.moves.map((m) => words.howHere[m]).join(words.or);
+  note(`${ways[0].toUpperCase()}${ways.slice(1)}.${sending() ? ` ${words.pick}` : ""}`, 12);
 }
 
 function updateButtons() {
@@ -117,11 +122,14 @@ function updateButtons() {
 
 // ---------- vanish and return ----------
 let warned = 0;
+let later = null; // a move made while the last change was still going on
 function act(at) {
   if (!source || scan) return;
   if (show.toggle(at)) {
     if (show.hidden) sound.leave();
     else sound.back();
+  } else if (show.phase === "leaving" || show.phase === "returning") {
+    if (at) later = { at, t: now() };
   } else if (show.phase === "here" && now() - warned > 3) {
     warned = now();
     note(words.nobody, 3);
@@ -134,10 +142,9 @@ function seeHands(hands, t) {
   if (scan) return;
   const event = move.update(hands, t, show.aspect);
   if (!event) return;
-  if (event.count === 1) {
-    show.hint(event.at);
-    sound.beat();
-  } else act(event.at);
+  if (event.done) return act(event.at);
+  show.hint(event.at);
+  sound.beat();
 }
 
 // ---------- learning the empty room ----------
@@ -208,7 +215,9 @@ function enter(next) {
   $("problem").hidden = true;
   show.reset();
   move.reset();
+  later = null;
   stayAwake();
+  startClock();
   document.body.dataset.screen = "live";
   document.body.dataset.source = next.kind;
   updateButtons();
@@ -233,6 +242,13 @@ async function openCamera() {
     const want = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
     if (settings.camera) want.deviceId = { ideal: settings.camera };
     stream = await navigator.mediaDevices.getUserMedia({ video: want, audio: false });
+    if (isOwn(stream.getVideoTracks()[0])) {
+      // That is the camera this app sends to. Take a real one.
+      stream.getTracks().forEach((t) => t.stop());
+      const real = (await cameras())[0];
+      if (!real) throw new DOMException("", "NotFoundError");
+      stream = await navigator.mediaDevices.getUserMedia({ video: { ...want, deviceId: { exact: real.deviceId } }, audio: false });
+    }
     const video = $("video");
     video.srcObject = stream;
     // A camera with a closed cover, or one that another program holds, may open and never send anything.
@@ -276,7 +292,7 @@ async function openCamera() {
   };
   let last = -1;
   while (alive) {
-    await new Promise((ok) => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(ok) : requestAnimationFrame(ok)));
+    await nextPicture(video);
     if (!alive || video.currentTime === last || video.videoWidth < 16) continue;
     last = video.currentTime;
     try {
@@ -302,6 +318,29 @@ async function stayAwake() {
 }
 document.addEventListener("visibilitychange", () => source && !document.hidden && stayAwake());
 
+/** Waits for the next camera picture. A hidden window is not told about them, so there the clock asks. */
+let asking = null;
+function nextPicture(video) {
+  return new Promise((ok) => {
+    const id = video.requestVideoFrameCallback?.(ok) ?? requestAnimationFrame(ok);
+    asking = { since: performance.now(), ok: () => (video.cancelVideoFrameCallback?.(id), ok()) };
+  });
+}
+
+let clock = null;
+function startClock() {
+  if (clock) return;
+  clock = new Worker(new URL("./clock.js", import.meta.url));
+  clock.onmessage = () => {
+    const t = performance.now();
+    if (asking && t - asking.since > (document.hidden ? 0 : 100)) {
+      asking.ok();
+      asking = null;
+    }
+    if (document.hidden || t - before > 100) draw(t);
+  };
+}
+
 function openDemo() {
   if (!show) return fail("no-webgl");
   sound.start();
@@ -313,6 +352,9 @@ function goHome() {
   source?.stop();
   source = null;
   awake?.release();
+  clock?.terminate();
+  clock = null;
+  feed?.stop();
   if (scan) endScan();
   if (recorder?.active) toggleRecord();
   toggleSettings(false);
@@ -327,6 +369,11 @@ let before = performance.now();
 let demoClock = 0;
 function frame(t) {
   requestAnimationFrame(frame);
+  const dt = draw(t);
+  if (source && !document.hidden && !recorder.active) show.watchSpeed(dt); // a clip can't change size half-way
+}
+
+function draw(t) {
   const dt = Math.max(0, (t - before) / 1000);
   before = t;
   stats.frame = stats.frame * 0.95 + dt * 50;
@@ -341,7 +388,7 @@ function frame(t) {
     }
   }
   show.render(dt);
-  if (source && !document.hidden && !recorder.active) show.watchSpeed(dt); // a clip can't change size half-way
+  if (sending() && show.live) feed.push(t / 1000, source.kind === "camera" && settings.mirror);
   if (wantPhoto) {
     // Right after drawing, while the picture is still there to copy.
     wantPhoto = false;
@@ -358,6 +405,7 @@ function frame(t) {
     const el = $("record").lastElementChild;
     if (el.textContent !== label) el.textContent = label;
   }
+  return dt;
 }
 let wantPhoto = false;
 
@@ -372,16 +420,33 @@ async function toggleRecord() {
   updateButtons();
 }
 
+// ---------- being a camera for other programs ----------
+const sending = () => !!source && settings.output && !!feed?.possible;
+
+const isOwn = (device) => /^OBS Virtual Camera/i.test(device?.label ?? "");
+const cameras = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput" && !isOwn(d));
+
+function sayOutput() {
+  const state = feed?.state ?? "unsupported";
+  $("output-part").hidden = state === "unsupported";
+  $("output-text").textContent = state === "missing" ? words.outputMissing : state === "busy" ? words.outputBusy : words.outputText;
+  $("output").disabled = state === "missing";
+  $("output").checked = settings.output && state !== "missing";
+}
+
 // ---------- settings ----------
 async function listCameras(current) {
-  const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  const all = await cameras();
   $("camera").replaceChildren(...all.map((d, i) => new Option(d.label || `${words.camera} ${i + 1}`, d.deviceId, false, d.deviceId === current)));
 }
 
 function toggleSettings(open = $("settings").hidden) {
   $("settings").hidden = !open;
   $("settings-open").setAttribute("aria-expanded", open);
-  if (open) $("settings-close").focus();
+  if (open) {
+    $("settings-close").focus();
+    feed?.check();
+  }
 }
 
 function choice(name, type, value, checked, change) {
@@ -444,6 +509,11 @@ function buildSettings() {
     settings.mirror = e.target.checked;
     keep();
     if (source?.kind === "camera") rescan();
+  });
+  $("output").addEventListener("change", (e) => {
+    settings.output = e.target.checked;
+    keep();
+    if (!settings.output) feed.stop();
   });
   $("camera").addEventListener("change", (e) => {
     settings.camera = e.target.value;
@@ -518,10 +588,18 @@ if (show) {
     updateButtons();
     if (e.detail === "gone") guide();
     else $("note").hidden = true;
+    if (later && (e.detail === "gone" || e.detail === "here")) {
+      const { at, t } = later;
+      later = null;
+      if (now() - t < 3) queueMicrotask(() => act(at));
+    }
   });
   // The graphics card was reset (a driver update, waking from sleep): start afresh.
   $("stage").addEventListener("webglcontextlost", (e) => e.preventDefault());
   $("stage").addEventListener("webglcontextrestored", () => location.reload());
+  feed.addEventListener("state", sayOutput);
+  feed.check();
+  addEventListener("focus", () => feed.check()); // the virtual camera may have been installed meanwhile
   requestAnimationFrame(frame);
 } else fail("no-webgl");
 addEventListener("beforeunload", (e) => recorder?.active && e.preventDefault()); // don't lose a clip
@@ -534,4 +612,4 @@ ping();
 setInterval(ping, 3000);
 addEventListener("pagehide", () => navigator.sendBeacon("bye"));
 
-globalThis.farasha = { show, stats, move, settings, recorder, act, get source() { return source; }, get scan() { return scan; } };
+globalThis.farasha = { show, feed, stats, move, settings, recorder, act, get source() { return source; }, get scan() { return scan; } };

@@ -87,19 +87,21 @@ function drawRoom(c) {
 }
 
 // A hand as 21 points: palm at the origin, fingers up, one unit = the palm's length.
-// `close` 0..1 brings the thumb and first finger together.
-function handPoints(close) {
+// `sign` 0..1 turns the open hand into a peace sign.
+function handPoints(sign) {
   const p = [[0, 0.55]];
   const thumb = [[-0.32, 0.3], [-0.56, 0.02], [-0.66, -0.24], [-0.72, -0.5]];
-  const pinched = [[-0.32, 0.3], [-0.52, 0.0], [-0.53, -0.3], [-0.42, -0.56]];
-  for (let i = 0; i < 4; i++) p.push([mix(thumb[i][0], pinched[i][0], close), mix(thumb[i][1], pinched[i][1], close)]);
+  const folded = [[-0.32, 0.3], [-0.42, 0.02], [-0.2, -0.12], [0.04, -0.14]];
+  for (let i = 0; i < 4; i++) p.push([mix(thumb[i][0], folded[i][0], sign), mix(thumb[i][1], folded[i][1], sign)]);
   const base = [[-0.28, -0.42], [-0.06, -0.48], [0.14, -0.43], [0.31, -0.32]];
   const length = [0.92, 1.0, 0.9, 0.7];
   const lean = [-0.16, -0.03, 0.1, 0.26];
   for (let f = 0; f < 4; f++) {
-    const open = [0, 0.45, 0.75, 1].map((k) => [base[f][0] + Math.sin(lean[f]) * length[f] * k, base[f][1] - Math.cos(lean[f]) * length[f] * k]);
-    const bent = [base[0], [-0.36, -0.86], [-0.46, -0.86], [-0.44, -0.6]];
-    for (let i = 0; i < 4; i++) p.push(f ? open[i] : [mix(open[i][0], bent[i][0], close), mix(open[i][1], bent[i][1], close)]);
+    const angle = lean[f] + [-0.14, 0.2, 0, 0][f] * sign;
+    const open = [0, 0.45, 0.75, 1].map((k) => [base[f][0] + Math.sin(angle) * length[f] * k, base[f][1] - Math.cos(angle) * length[f] * k]);
+    const bent = [0, -0.24, -0.06, 0.2].map((down) => [base[f][0] * 0.96, base[f][1] + down]);
+    const fold = f > 1 ? sign : 0;
+    for (let i = 0; i < 4; i++) p.push([mix(open[i][0], bent[i][0], fold), mix(open[i][1], bent[i][1], fold)]);
   }
   return p;
 }
@@ -116,10 +118,10 @@ export class Demo {
     this.mask = make();
     this.person = make();
     this.t = 0;
-    this.moves = [6.2, 13.2, 19.4, 26.4]; // when the figure makes the move, in a loop of 26 s
+    this.moves = [6.4, 13.2, 19.6]; // when the figure shows the sign, in a loop of 20 s
   }
 
-  #draw(c, t, x, close, raise) {
+  #draw(c, t, x, sign, raise) {
     const sway = Math.sin(t * 1.1) * 5;
     c.clearRect(0, 0, W, H);
     c.save();
@@ -208,7 +210,7 @@ export class Demo {
     c.lineWidth = 68;
     c.stroke();
     const size = 74;
-    const pts = handPoints(close).map(([px, py]) => [hx + px * size, hy + py * size]);
+    const pts = handPoints(sign).map(([px, py]) => [hx + px * size, hy + py * size]);
     c.strokeStyle = "#cf9470";
     c.fillStyle = "#d9a07b";
     c.lineWidth = 46;
@@ -243,11 +245,11 @@ export class Demo {
     const enter = ease((t - 2.4) / 1.6);
     const x = mix(W + 420, 610, enter);
     const loop = t < 26 ? t : 6 + ((t - 6) % 20);
-    let close = 0;
-    for (const m of this.moves) for (const k of [0, 0.42]) close = Math.max(close, 1 - Math.min(1, Math.abs(loop - m - k) / 0.13));
+    let sign = 0;
+    for (const m of this.moves) sign = Math.max(sign, Math.min(1, (loop - m) / 0.2, (m + 1.3 - loop) / 0.2));
     const raise = ease((t - 4.2) / 0.9);
     const pc = this.person.getContext("2d");
-    const hand = this.#draw(pc, t, x, ease(close), raise);
+    const hand = this.#draw(pc, t, x, ease(sign), raise);
     const c = this.image.getContext("2d");
     c.drawImage(this.room, 0, 0);
     c.drawImage(this.person, 0, 0);
