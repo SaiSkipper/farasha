@@ -62,6 +62,22 @@ class Files(unittest.TestCase):
             self.assertNotRegex(text, r"https?://", file.name)
 
 
+class OwnSound(unittest.TestCase):
+    def test_sends_the_users_sound_or_nothing(self):
+        srv = server.Server(0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "own_folder", lambda: Path(folder)):
+            for code, body in ((204, b""), (200, b"sound")):
+                c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+                c.request("GET", "/vanish.mp3")
+                r = c.getresponse()
+                self.assertEqual((r.status, r.read()), (code, body))
+                c.close()
+                (Path(folder) / "vanish.mp3").write_bytes(b"sound")
+
+
 class Web(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

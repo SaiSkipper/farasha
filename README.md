@@ -11,6 +11,7 @@ The person in this picture is the built-in drawn demo. With your own camera it i
 - **Other moves**, if you turn them on in the settings: touch your finger with your thumb twice (a finger snap counts), close and open your hand twice, or clap twice.
 - **Each butterfly starts as a piece of you**, cut from the picture, and turns into one of six species on the way out.
 - **Hold a hand still while hidden** and a butterfly lands on your invisible finger.
+- **Your own sound** when you vanish: put it in `%LOCALAPPDATA%\Farasha` as `vanish.mp3`.
 - **Record** an MP4 with sound, or take a photo. Both go to your Downloads folder.
 - Arabic and English.
 
@@ -71,7 +72,7 @@ Everything runs in the page: plain JavaScript modules and WebGL 2, no framework 
 | `js/flock.js`, `js/wings.js` | Draw them: all wings are drawn by code, bend as they beat, and throw shadows on the room. |
 | `js/feed.js`, `websocket.py`, `camera.py` | Turn the finished picture into the format cameras use, on the graphics card, and hand it to the virtual camera 30 times a second through shared memory. |
 | `js/clock.js` | Keeps everything running while the window is minimised. |
-| `js/sound.js` | Bells and wing noise, made on the spot. No sound files. |
+| `js/sound.js` | Bells and wing noise, made on the spot, or your own `vanish.mp3`. |
 | `server.py` | Hands these files to the window, and takes the finished picture from it for the virtual camera. It stores nothing, listens on this computer only, answers only to its own address, and stops when the window closes. |
 
 ## What it can't do

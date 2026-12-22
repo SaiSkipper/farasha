@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "farasha"
-version = "1.1.2"
+version = "1.2.0"
 description = "Show the camera a peace sign: you vanish, and butterflies take your place. Works as a camera in Discord and other programs."
 readme = "README.md"
 license = "MIT"

@@ -1,4 +1,4 @@
-// All sounds are made on the spot; there are no audio files.
+// All sounds are made on the spot, except the user's own vanish.mp3, which plays in place of the bells.
 
 const SCALE = [523.25, 587.33, 698.46, 783.99, 932.33, 1046.5, 1174.66, 1396.91, 1567.98];
 
@@ -28,6 +28,16 @@ export class Sound {
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.noise = noise;
+    this.#load();
+  }
+
+  async #load() {
+    try {
+      const answer = await fetch("vanish.mp3");
+      if (answer.status === 200) this.own = await this.ctx.decodeAudioData(await answer.arrayBuffer());
+    } catch (e) {
+      console.warn("vanish.mp3 cannot be played", e);
+    }
   }
 
   set(on) {
@@ -102,6 +112,17 @@ export class Sound {
   }
   leave() {
     if (!this.ctx) return;
+    if (this.own) {
+      this.#wings(4.2, 0.6, false);
+      const { ctx } = this;
+      const src = ctx.createBufferSource();
+      src.buffer = this.own;
+      const g = ctx.createGain();
+      g.gain.value = 0.8;
+      src.connect(g).connect(this.out);
+      src.start();
+      return;
+    }
     this.#wings(4.2, 1.5, false);
     [0, 2, 3, 5, 7, 8].forEach((n, i) => this.#bell(SCALE[n], i * 0.12, 0.1, 2));
   }

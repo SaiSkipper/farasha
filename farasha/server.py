@@ -63,6 +63,11 @@ class Life:
         return now - self.last > (IDLE_LIMIT if self.seen else START_LIMIT)
 
 
+def own_folder() -> Path:
+    """Where the app keeps what belongs to this computer: its window's settings and the user's own sound."""
+    return Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or tempfile.gettempdir()) / "Farasha"
+
+
 def find_file(path: str, web: Path = WEB) -> Path | None:
     """The file in the web folder that a request path names, or None."""
     name = unquote(urlsplit(path).path).lstrip("/") or "index.html"
@@ -140,6 +145,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/pictures":
             # Browsers let any web page open a WebSocket to any address: it has to be this app's page.
             return self.take_pictures() if self.from_own_page() else self.reply(403, b"forbidden")
+        if self.path == "/vanish.mp3":  # the user's own sound, if there is one
+            try:
+                return self.reply(200, (own_folder() / "vanish.mp3").read_bytes(), "audio/mpeg")
+            except OSError:
+                return self.reply(204)
         file = find_file(self.path)
         if file is None:
             return self.reply(404, b"not found")
@@ -233,8 +243,7 @@ def open_window(url: str) -> None:
     if not browser:
         webbrowser.open(url)
         return
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or tempfile.gettempdir()
-    profile = Path(base) / "Farasha" / "window"
+    profile = own_folder() / "window"
     profile.mkdir(parents=True, exist_ok=True)
     subprocess.Popen(window_command(browser, url, profile), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
