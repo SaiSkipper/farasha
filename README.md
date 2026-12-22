@@ -59,6 +59,8 @@ This part is for Windows. Windows only accepts a camera from a signed driver, so
 
 The other people see you the right way round, also when your own picture is mirrored, and they don't see the buttons and notes. If a program was open while you installed OBS, restart it so that it finds the new camera. To stop being a camera, close the window or turn off "Camera for other programs" in the settings.
 
+Friends can hear the vanishing sound too, if you have SteelSeries Sonar (part of SteelSeries GG): turn on "Friends hear the sound" in the settings, and choose **SteelSeries Sonar - Microphone** as the microphone in Discord. Discord's noise suppression may take the sound for noise; turn it off if they don't hear it.
+
 ## How it works
 
 Everything runs in the page: plain JavaScript modules and WebGL 2, no framework and no build step. Two [MediaPipe](https://github.com/google-ai-edge/mediapipe) models, included here, find the person and the hands in every camera picture.

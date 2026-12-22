@@ -15,7 +15,7 @@ const AMOUNTS = { few: 180, some: 340, many: 560 };
 
 // ---------- settings that last ----------
 const VERSION = 2; // 2: the peace sign became the move
-const defaults = { language: "ar", moves: ["peace"], output: true, species: NAMES, amount: "some", sound: true, mirror: true, camera: "" };
+const defaults = { language: "ar", moves: ["peace"], output: true, species: NAMES, amount: "some", sound: true, friends: false, mirror: true, camera: "" };
 const settings = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem("farasha") ?? "{}");
@@ -223,9 +223,20 @@ function enter(next) {
   updateButtons();
 }
 
+/** Lets friends in a call hear the sounds, through the virtual microphone. */
+async function shareSound() {
+  $("friends-problem").hidden = true;
+  const found = await sound.share(settings.friends).catch((e) => (console.error(e), e.name));
+  if (found === true) return;
+  $("friends").checked = false; // the wish stays: the next start tries again
+  $("friends-problem").textContent = found === "NotAllowedError" ? words.friendsBlocked : words.friendsMissing;
+  $("friends-problem").hidden = false;
+}
+
 async function openCamera() {
   if (!show) return fail("no-webgl");
   sound.start();
+  if (settings.friends) shareSound();
   const button = $("open");
   button.disabled = true;
   button.textContent = words.loading;
@@ -344,6 +355,7 @@ function startClock() {
 function openDemo() {
   if (!show) return fail("no-webgl");
   sound.start();
+  if (settings.friends) shareSound();
   const demo = new Demo();
   enter({ kind: "demo", stop: () => {}, demo });
 }
@@ -503,6 +515,12 @@ function buildSettings() {
     settings.sound = e.target.checked;
     sound.set(settings.sound);
     keep();
+  });
+  $("friends").checked = settings.friends;
+  $("friends").addEventListener("change", (e) => {
+    settings.friends = e.target.checked;
+    keep();
+    shareSound();
   });
   $("mirror").checked = settings.mirror;
   $("mirror").addEventListener("change", (e) => {
