@@ -107,28 +107,28 @@ export class Sound {
     }
   }
 
+  #playOwn() {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.own;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.8;
+    src.connect(g).connect(this.out);
+    src.start();
+  }
+
   beat() {
     if (this.ctx) this.#bell(SCALE[5], 0, 0.07, 0.5);
   }
   leave() {
     if (!this.ctx) return;
-    if (this.own) {
-      this.#wings(4.2, 0.6, false);
-      const { ctx } = this;
-      const src = ctx.createBufferSource();
-      src.buffer = this.own;
-      const g = ctx.createGain();
-      g.gain.value = 0.8;
-      src.connect(g).connect(this.out);
-      src.start();
-      return;
-    }
-    this.#wings(4.2, 1.5, false);
+    this.#wings(4.2, this.own ? 0.6 : 1.5, false);
+    if (this.own) return this.#playOwn();
     [0, 2, 3, 5, 7, 8].forEach((n, i) => this.#bell(SCALE[n], i * 0.12, 0.1, 2));
   }
   back() {
     if (!this.ctx) return;
-    this.#wings(2.5, 1.3, true);
+    this.#wings(2.5, this.own ? 0.5 : 1.3, true);
+    if (this.own) return this.#playOwn();
     [8, 7, 5, 3, 2, 0].forEach((n, i) => this.#bell(SCALE[n], 0.7 + i * 0.22, 0.09, 1.8));
   }
   ready() {
