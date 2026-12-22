@@ -76,6 +76,7 @@ def find_file(path: str, web: Path = WEB) -> Path | None:
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 64  # the page asks for many files at once; Windows refuses those that find the queue full
     # On Windows, "reuse" would let a second copy share the port instead of failing.
     allow_reuse_address = os.name != "nt"
 

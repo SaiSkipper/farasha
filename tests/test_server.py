@@ -1,5 +1,7 @@
 """python -m unittest discover -s tests"""
 
+import base64
+import hashlib
 import http.client
 import json
 import mmap
@@ -47,6 +49,12 @@ class Files(unittest.TestCase):
         self.assertGreater(len(names), 4)
         for name in names:
             self.assertTrue((server.WEB / name).is_file(), name)
+
+    def test_the_page_may_run_its_own_first_lines(self):
+        import re
+        html = (server.WEB / "index.html").read_text(encoding="utf-8")
+        code = re.search(r"<script>(.*?)</script>", html, re.S)[1]
+        self.assertIn("'sha256-" + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode() + "'", html)
 
     def test_nothing_is_loaded_from_the_internet(self):
         for file in [server.WEB / "index.html", server.WEB / "style.css", *(server.WEB / "js").glob("*.js")]:

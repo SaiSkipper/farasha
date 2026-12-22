@@ -4,8 +4,27 @@
 <meta charset="utf-8">
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rqgLeoKzVTvl54/KMdXXl13ZnvPdw1sU+gOvVhoznFA=' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>فراشة</title>
+<script>
+// If one of the page's files gets lost on the way, the window would stay empty: open the page again.
+// This is written here, and before everything else, so that it needs no file itself.
+{
+  const tries = Number(sessionStorage.getItem("tries"));
+  let done = false;
+  const check = () => {
+    if (done) return;
+    done = true;
+    sessionStorage.removeItem("tries");
+    if (globalThis.farasha) return; // main.js sets this at its very end
+    if (tries === 3) return void (document.getElementById("stuck").hidden = false);
+    sessionStorage.setItem("tries", tries + 1);
+    location.reload();
+  };
+  addEventListener("error", () => setTimeout(check, 300 * tries), true);
+  setTimeout(check, 8000 * (tries + 1));
+}
+</script>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -18,6 +37,7 @@
     <h1 data-t="name"></h1>
     <p class="tagline" data-t="tagline"></p>
     <p class="problem" id="problem" role="alert" hidden></p>
+    <p class="problem" id="stuck" role="alert" hidden>ما قدرت أفتح التطبيق. سكّر الشباك وافتحه من جديد.<br><bdi lang="en">Farasha could not start. Close this window and open it again.</bdi></p>
     <div class="actions">
       <button class="primary" id="open" data-t="open"></button>
       <button class="quiet" id="demo" data-t="demo"></button>
