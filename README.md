@@ -1,4 +1,4 @@
-# فراشة · Farasha
+# Farasha · فراشة
 
 Show the camera a peace sign ✌️. You vanish, and butterflies fly out of the place where you stood. Show it again and they fly back and put you together. It works in Discord, Zoom and every other program that can open a camera.
 
