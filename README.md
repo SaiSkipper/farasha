@@ -17,6 +17,15 @@ The person in this picture is the built-in drawn demo. With your own camera it i
 
 ![The opening screen: six butterflies pinned in a collector's drawer](docs/drawer.png)
 
+## Download for Windows
+
+**[Download Farasha-windows.zip](https://github.com/SaiSkipper/farasha/releases/latest/download/Farasha-windows.zip)**,
+extract it and start `Farasha.exe`. Python is not needed.
+It needs Edge or Chrome, and OBS Studio to be a camera in other programs (see below).
+
+The program is built from this code by [GitHub Actions](.github/workflows/release.yml), but it is not signed with a
+paid certificate. Windows may warn about it, and Smart App Control refuses to start it. If so, use Python as below.
+
 ## Start it
 
 You need Windows, macOS or Linux with Python 3.10 or newer, Edge or Chrome, and a camera.
