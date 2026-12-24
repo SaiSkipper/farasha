@@ -28,6 +28,19 @@ def masked(data, kind=2, last=True):
     return bytes([128 * last | kind]) + length + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
 
 
+class Launcher(unittest.TestCase):
+    def test_an_error_at_the_start_is_shown(self):
+        import runpy
+
+        launcher = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "launcher.py"))
+        start = launcher["main"]
+        shown = []
+        with (mock.patch.object(sys, "argv", ["Farasha.exe"]), mock.patch.dict(start.__globals__, show=shown.append),
+              mock.patch.object(server, "main", side_effect=OSError("no port"))):
+            self.assertEqual(start(), 1)
+        self.assertEqual(str(shown[0]), "no port")
+
+
 class Files(unittest.TestCase):
     def test_finds_only_files_of_the_app(self):
         self.assertEqual(server.find_file("/").name, "index.html")
